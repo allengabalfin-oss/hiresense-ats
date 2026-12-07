@@ -1,5 +1,7 @@
 import os
 import re
+import io
+import base64
 import shutil
 import smtplib
 from email.mime.text import MIMEText
@@ -28,7 +30,7 @@ if not firebase_admin._apps:
 
 app = FastAPI(title="HireSense AI Evaluation Service")
 
-# Expose uploaded resumes statically at https://hiresense-ats.onrender.com/resumes/<filename>
+# Expose uploaded resumes statically (kept for local fallback)
 app.mount("/resumes", StaticFiles(directory=UPLOAD_DIR), name="resumes")
 
 # Allow Next.js client requests
@@ -98,19 +100,20 @@ async def evaluate_application(
     resume: UploadFile = File(...)
 ):
     try:
-        # 1. Save uploaded file locally
+        # 1. Read PDF bytes once into memory
+        file_bytes = await resume.read()
+
+        # Optional local backup copy
         file_filename = f"{application_id}_{resume.filename}"
         file_path = os.path.join(UPLOAD_DIR, file_filename)
-        
         with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(resume.file, buffer)
-        
-        # Rewind to parse PDF text
-        resume.file.seek(0)
-        raw_text = extract_pdf_text(resume.file)
+            buffer.write(file_bytes)
+
+        # 2. Extract text & skills from memory stream
+        raw_text = extract_pdf_text(io.BytesIO(file_bytes))
         extracted_skills = normalize_and_extract_skills(raw_text)
 
-        # 2. Match against Job Requisition
+        # 3. Match against Job Requisition
         job_ref = db.reference(f"jobs/{job_id}")
         job_data = job_ref.get()
         if not job_data or "requiredSkills" not in job_data:
@@ -119,23 +122,25 @@ async def evaluate_application(
         required_skills = [s.lower() for s in job_data["requiredSkills"]]
         match_score = calculate_match_score(extracted_skills, required_skills)
 
-        # 3. Serve via FastAPI static endpoint
-        resume_url = f"https://hiresense-ats.onrender.com/resumes/{file_filename}"
+        # 4. Store PDF as persistent Base64 Data URL in Firebase RTDB
+        pdf_base64 = base64.b64encode(file_bytes).decode("utf-8")
+        resume_data_url = f"data:application/pdf;base64,{pdf_base64}"
 
-        # 4. Save into Firebase RTDB
+        # 5. Save into Firebase RTDB
         app_ref = db.reference(f"applications/{application_id}")
         app_ref.update({
             "extractedSkills": extracted_skills,
             "matchScore": match_score,
             "status": "Evaluated",
-            "resumeUrl": resume_url
+            "resumeUrl": resume_data_url,
+            "resumeFileName": resume.filename,
         })
 
         return {
             "applicationId": application_id,
             "matchScore": match_score,
             "extractedSkills": extracted_skills,
-            "resumeUrl": resume_url
+            "resumeUrl": resume_data_url
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

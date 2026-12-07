@@ -23,6 +23,7 @@ interface Application {
   status?: string;
   submittedAt?: number;
   resumeUrl?: string;
+  resumeFileName?: string;
   managerNotes?: string;
   managerRecommendation?: string;
   interviewDetails?: {
@@ -152,6 +153,29 @@ export default function HiringManagerDashboard() {
       unsubscribeApps();
     };
   }, [currentUser, userProfile]);
+
+  const handleOpenResume = (resumeUrl?: string) => {
+    if (!resumeUrl) {
+      alert("No resume file attached to this application.");
+      return;
+    }
+
+    if (resumeUrl.startsWith("data:application/pdf;base64,")) {
+      const base64Data = resumeUrl.split(",")[1];
+      const byteCharacters = atob(base64Data);
+      const byteNumbers = new Array(byteCharacters.length);
+      for (let i = 0; i < byteCharacters.length; i++) {
+        byteNumbers[i] = byteCharacters.charCodeAt(i);
+      }
+      const byteArray = new Uint8Array(byteNumbers);
+      const blob = new Blob([byteArray], { type: "application/pdf" });
+      const blobUrl = URL.createObjectURL(blob);
+      window.open(blobUrl, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    window.open(resumeUrl, "_blank", "noopener,noreferrer");
+  };
 
   const handleOpenEvaluationModal = (app: Application, mode: "screen" | "interview") => {
     setSelectedApplicant(app);
@@ -576,14 +600,13 @@ export default function HiringManagerDashboard() {
 
             <div className="space-y-3.5">
               {selectedApplicant.resumeUrl && (
-                <a
-                  href={selectedApplicant.resumeUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block text-center py-2 px-3 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold border border-slate-200 transition"
+                <button
+                  type="button"
+                  onClick={() => handleOpenResume(selectedApplicant.resumeUrl)}
+                  className="w-full block text-center py-2 px-3 bg-slate-50 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold border border-slate-200 transition"
                 >
                   📄 Open Candidate Resume PDF
-                </a>
+                </button>
               )}
 
               {/* Extracted Skills */}
